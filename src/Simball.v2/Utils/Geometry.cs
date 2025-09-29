@@ -12,56 +12,80 @@ namespace Simball.v2.Utils
         /// </summary>
         /// <param name="ballStatus">Current status of the ball.</param>
         /// <returns>The intersection point (x, y) on the goal line, or null if it won't intersect.</returns>
-        public static Vector2? PredictGoalLineIntersection(BallStatus ballStatus)
+        public static Vector2? PredictGoalLineIntersection(BallStatus ball)
         {
-            const double goalLineX = 0.0;
+            const double goalLineX = 0;
+            const double fieldWidth = Constants.FieldWidth;
+            const double fieldHeight = Constants.FieldHeight;
 
-            // If the ball is not moving towards our goal, it won't intersect.
-            if (ballStatus.Vx >= 0)
+            double x = ball.X;
+            double y = ball.Y;
+            double vx = ball.Vx;
+            double vy = ball.Vy;
+
+            if (vx >= 0)
             {
+                // Ball is not moving towards the home goal.
                 return null;
             }
 
-            // Use double for higher precision
-            double bX = ballStatus.X;
-            double bY = ballStatus.Y;
-            double bVx = ballStatus.Vx;
-            double bVy = ballStatus.Vy;
-
-            // Time to reach the goal line directly
-            double timeToGoal = (goalLineX - bX) / bVx;
-
-            if (timeToGoal < 0)
+            // Simulate for a maximum number of bounces to prevent infinite loops
+            for (int i = 0; i < 15; i++) 
             {
-                return null; // Should not happen given the Vx check
+                // Time to hit vertical walls (goal line or opponent's wall)
+                double t_goal = (goalLineX - x) / vx;
+                double t_opponent_wall = (fieldWidth - x) / vx;
+
+                // Time to hit horizontal walls
+                double t_wall_y = double.PositiveInfinity;
+                if (vy > 0)
+                {
+                    t_wall_y = (fieldHeight - y) / vy;
+                }
+                else if (vy < 0)
+                {
+                    t_wall_y = (0 - y) / vy;
+                }
+
+                // Find the minimum positive time to the next event
+                double t_min = double.PositiveInfinity;
+                if (t_goal > 1e-6) t_min = Math.Min(t_min, t_goal);
+                if (t_opponent_wall > 1e-6) t_min = Math.Min(t_min, t_opponent_wall);
+                if (t_wall_y > 1e-6) t_min = Math.Min(t_min, t_wall_y);
+
+                if (double.IsPositiveInfinity(t_min))
+                {
+                    return null; // No collision possible
+                }
+
+                // If the next event is hitting the goal line
+                if (Math.Abs(t_min - t_goal) < 1e-6)
+                {
+                    double y_at_goal = y + vy * t_goal;
+                    if (y_at_goal >= 0 && y_at_goal <= fieldHeight)
+                    {
+                        return new Vector2((float)goalLineX, (float)y_at_goal);
+                    }
+                }
+
+                // If we are here, a bounce will occur.
+                // Advance time to the bounce point.
+                x += vx * t_min;
+                y += vy * t_min;
+
+                // Reflect velocity based on which wall was hit
+                if (Math.Abs(t_min - t_wall_y) < 1e-6)
+                {
+                    // Hit top or bottom wall
+                    vy = -vy;
+                }
+                else // Hit a side wall
+                {
+                    vx = -vx;
+                }
             }
 
-            double remainingTime = timeToGoal;
-            
-            while (remainingTime > 0)
-            {
-                double timeToTopWall = bVy < 0 ? -bY / bVy : double.MaxValue;
-                double timeToBottomWall = bVy > 0 ? (Constants.FieldHeight - bY) / bVy : double.MaxValue;
-
-                double timeToNextEvent = Math.Min(timeToTopWall, timeToBottomWall);
-
-                if (timeToNextEvent > remainingTime)
-                {
-                    // No more bounces before reaching the goal line
-                    bY += bVy * remainingTime;
-                    break;
-                }
-                else
-                {
-                    // Ball hits a wall before reaching the goal line
-                    bX += bVx * timeToNextEvent;
-                    bY += bVy * timeToNextEvent;
-                    bVy = -bVy; // Reverse vertical velocity
-                    remainingTime -= timeToNextEvent;
-                }
-            }
-
-            return new Vector2((float)goalLineX, (float)bY);
+            return null; // Could not predict within the bounce limit
         }
 
         /// <summary>
