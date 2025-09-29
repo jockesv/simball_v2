@@ -29,7 +29,7 @@ namespace Simball.v2.Services
             };
 
             // Aggressive clearing logic
-            if (Geometry.Distance(goalkeeperStatus, ballStatus) < 300)
+            if (Geometry.Distance(goalkeeperStatus, ballStatus) < 600)
             {
                 instruction.BallTargetX = Constants.FieldWidth / 2;
                 instruction.BallTargetY = ballStatus.Y;
@@ -50,7 +50,17 @@ namespace Simball.v2.Services
                 // Check if the ball is heading towards the goal.
                 if (intersectionY >= Constants.GoalPostTopY && intersectionY <= Constants.GoalPostBottomY)
                 {
-                    // Threat detected: move to intercept.
+                    // Threat detected: try to intercept the shot.
+                    var interception = Geometry.GetInterception(goalkeeperStatus, ballStatus, 200); // Max speed 200
+                    if (interception.HasValue && interception.Value.position.X < 500) // Only intercept close to goal
+                    {
+                        instruction.MoveToX = (int)interception.Value.position.X;
+                        instruction.MoveToY = (int)interception.Value.position.Y;
+                        instruction.MoveVelocity = 200;
+                        return instruction;
+                    }
+                    
+                    // If interception is not possible, fall back to blocking on the line.
                     instruction.MoveToX = 50; // Position slightly in front of the goal line.
                     instruction.MoveToY = (int)intersectionY;
                     return instruction;
