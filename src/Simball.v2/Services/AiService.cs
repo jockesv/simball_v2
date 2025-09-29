@@ -1,6 +1,7 @@
 using System.Numerics;
 using Simball.v2.Models;
 using Simball.v2.Utils;
+using System.Linq;
 
 namespace Simball.v2.Services
 {
@@ -8,14 +9,87 @@ namespace Simball.v2.Services
     {
         public TeamInstructions GetInstructions(GameStatusExtended gameStatus)
         {
-            // Main AI logic will be called from here
-            return new TeamInstructions
+            var yourPlayers = new[] { gameStatus.YourStatus.P2Status, gameStatus.YourStatus.P3Status, gameStatus.YourStatus.P4Status };
+            var ballPos = new Vector2(gameStatus.BallStatus.X, gameStatus.BallStatus.Y);
+
+            // Find the player closest to the ball to be the attacker.
+            PlayerStatus? attacker = null;
+            double closestDistance = double.MaxValue;
+
+            foreach (var player in yourPlayers)
             {
-                P1Instructions = GetGoalkeeperInstructions(gameStatus),
-                P2Instructions = GetPlayerInstructions(gameStatus, gameStatus.YourStatus.P2Status),
-                P3Instructions = GetPlayerInstructions(gameStatus, gameStatus.YourStatus.P3Status),
-                P4Instructions = GetPlayerInstructions(gameStatus, gameStatus.YourStatus.P4Status),
+                var playerPos = new Vector2(player.X, player.Y);
+                var distance = Vector2.Distance(playerPos, ballPos);
+                if (distance < closestDistance)
+                {
+                    closestDistance = distance;
+                    attacker = player;
+                }
+            }
+
+            var instructions = new TeamInstructions
+            {
+                P1Instructions = GetGoalkeeperInstructions(gameStatus)
             };
+
+            if (attacker == null)
+            {
+                // Should not happen, but as a fallback, do nothing.
+                instructions.P2Instructions = new PlayerInstructions();
+                instructions.P3Instructions = new PlayerInstructions();
+                instructions.P4Instructions = new PlayerInstructions();
+                return instructions;
+            }
+
+            var playerInstructions = new Dictionary<PlayerStatus, PlayerInstructions>();
+            var opponents = new List<PlayerStatus> { gameStatus.OpponentStatus.P2Status, gameStatus.OpponentStatus.P3Status, gameStatus.OpponentStatus.P4Status };
+            var markedOpponents = new HashSet<PlayerStatus>();
+
+            // Assign Attacker role
+            playerInstructions[attacker] = GetAttackerInstructions(gameStatus, attacker);
+
+            // Assign Supporter roles
+            foreach (var player in yourPlayers.Where(p => p != attacker))
+            {
+                PlayerStatus? opponentToMark = null;
+                double minOpponentDist = double.MaxValue;
+
+                foreach (var opponent in opponents.Where(o => !markedOpponents.Contains(o)))
+                {
+                    var dist = Vector2.Distance(new Vector2(player.X, player.Y), new Vector2(opponent.X, opponent.Y));
+                    if (dist < minOpponentDist)
+                    {
+                        minOpponentDist = dist;
+                        opponentToMark = opponent;
+                    }
+                }
+                
+                if (opponentToMark != null)
+                {
+                    playerInstructions[player] = GetSupporterInstructions(gameStatus, player, opponentToMark);
+                    markedOpponents.Add(opponentToMark);
+                }
+                else
+                {
+                    // Fallback: if all opponents are marked, mark the closest one anyway
+                    var closestOpponent = opponents.OrderBy(o => Vector2.Distance(new Vector2(player.X, player.Y), new Vector2(o.X, o.Y))).FirstOrDefault();
+                    if (closestOpponent != null)
+                    {
+                        playerInstructions[player] = GetSupporterInstructions(gameStatus, player, closestOpponent);
+                    }
+                    else
+                    {
+                        // No opponents to mark, do nothing
+                        playerInstructions[player] = new PlayerInstructions();
+                    }
+                }
+            }
+
+            instructions.P2Instructions = playerInstructions.GetValueOrDefault(gameStatus.YourStatus.P2Status, new PlayerInstructions());
+            instructions.P3Instructions = playerInstructions.GetValueOrDefault(gameStatus.YourStatus.P3Status, new PlayerInstructions());
+            instructions.P4Instructions = playerInstructions.GetValueOrDefault(gameStatus.YourStatus.P4Status, new PlayerInstructions());
+
+            return instructions;
         }
 
         private PlayerInstructions GetGoalkeeperInstructions(GameStatusExtended gameStatus)
@@ -92,28 +166,13 @@ namespace Simball.v2.Services
             return instruction;
         }
 
-        private PlayerInstructions GetPlayerInstructions(GameStatusExtended gameStatus, PlayerStatus playerStatus)
-        {
-            // Determine player role and delegate
-            if (playerStatus == gameStatus.YourStatus.P2Status || playerStatus == gameStatus.YourStatus.P3Status)
-            {
-                // For simplicity in this autonomous step, we'll have defenders mark the player with the same number.
-                var opponentToMark = playerStatus == gameStatus.YourStatus.P2Status ? gameStatus.OpponentStatus.P2Status : gameStatus.OpponentStatus.P3Status;
-                return GetDefenderInstructions(gameStatus, playerStatus, opponentToMark);
-            }
-            else // Player 4 is the midfielder
-            {
-                return GetMidfielderInstructions(gameStatus, playerStatus);
-            }
-        }
-
-        private PlayerInstructions GetDefenderInstructions(GameStatusExtended gameStatus, PlayerStatus defenderStatus, PlayerStatus opponentToMark)
+        private PlayerInstructions GetSupporterInstructions(GameStatusExtended gameStatus, PlayerStatus supporterStatus, PlayerStatus opponentToMark)
         {
             var instruction = new PlayerInstructions { MoveVelocity = 150 };
             var ballStatus = gameStatus.BallStatus;
 
             // Try to intercept the ball if it's advantageous
-            var interception = Geometry.GetInterception(defenderStatus, ballStatus, 200); // Max speed 200
+            var interception = Geometry.GetInterception(supporterStatus, ballStatus, 200); // Max speed 200
             if (interception.HasValue)
             {
                 instruction.MoveToX = (int)interception.Value.position.X;
@@ -121,7 +180,7 @@ namespace Simball.v2.Services
                 instruction.MoveVelocity = 200;
 
                 // If close enough to the interception point, prepare to clear the ball
-                if (Geometry.Distance(defenderStatus, ballStatus) < 150)
+                if (Geometry.Distance(supporterStatus, ballStatus) < 150)
                 {
                     // Always clear towards the opponent's side.
                     instruction.BallTargetX = Constants.FieldWidth;
@@ -144,14 +203,14 @@ namespace Simball.v2.Services
             return instruction;
         }
 
-        private PlayerInstructions GetMidfielderInstructions(GameStatusExtended gameStatus, PlayerStatus midfielderStatus)
+        private PlayerInstructions GetAttackerInstructions(GameStatusExtended gameStatus, PlayerStatus attackerStatus)
         {
             var instruction = new PlayerInstructions { MoveVelocity = 180 };
             var ballStatus = gameStatus.BallStatus;
-            var midfielderPos = new Vector2(midfielderStatus.X, midfielderStatus.Y);
+            var attackerPos = new Vector2(attackerStatus.X, attackerStatus.Y);
 
             // Attempt to intercept the ball
-            var interception = Geometry.GetInterception(midfielderStatus, ballStatus, 200); // Max speed 200
+            var interception = Geometry.GetInterception(attackerStatus, ballStatus, 200); // Max speed 200
             if (interception.HasValue)
             {
                 instruction.MoveToX = (int)interception.Value.position.X;
@@ -166,12 +225,12 @@ namespace Simball.v2.Services
             }
 
             // If close to the ball, decide whether to shoot or pass.
-            if (Geometry.Distance(midfielderStatus, ballStatus) < 150)
+            if (Geometry.Distance(attackerStatus, ballStatus) < 150)
             {
                 var opponents = new[] { gameStatus.OpponentStatus.P1Status, gameStatus.OpponentStatus.P2Status, gameStatus.OpponentStatus.P3Status, gameStatus.OpponentStatus.P4Status };
                 
                 // Check for a clear shot on goal, ignoring players behind.
-                if (Geometry.IsPathClear(midfielderPos, Constants.AwayGoalCenter, opponents, 300, ignoreBehind: true))
+                if (Geometry.IsPathClear(attackerPos, Constants.AwayGoalCenter, opponents, 300, ignoreBehind: true))
                 {
                     instruction.BallTargetX = (int)Constants.AwayGoalCenter.X;
                     instruction.BallTargetY = (int)Constants.AwayGoalCenter.Y;
@@ -180,7 +239,7 @@ namespace Simball.v2.Services
                 }
 
                 // If no clear shot, find the best pass
-                var bestPass = FindBestPass(gameStatus, midfielderStatus);
+                var bestPass = FindBestPass(gameStatus, attackerStatus);
                 if (bestPass.HasValue)
                 {
                     instruction.BallTargetX = (int)bestPass.Value.target.X;
@@ -201,7 +260,7 @@ namespace Simball.v2.Services
         private (Vector2 target, double score)? FindBestPass(GameStatusExtended gameStatus, PlayerStatus player)
         {
             var playerPos = new Vector2(player.X, player.Y);
-            var teammates = new[] { gameStatus.YourStatus.P2Status, gameStatus.YourStatus.P3Status };
+            var teammates = new[] { gameStatus.YourStatus.P2Status, gameStatus.YourStatus.P3Status, gameStatus.YourStatus.P4Status }.Where(p => p != player);
             var opponents = new[] { gameStatus.OpponentStatus.P1Status, gameStatus.OpponentStatus.P2Status, gameStatus.OpponentStatus.P3Status, gameStatus.OpponentStatus.P4Status };
 
             (Vector2 target, double score)? bestPass = null;
