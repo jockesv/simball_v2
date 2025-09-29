@@ -77,5 +77,118 @@ namespace Simball.v2.Utils
         {
             return Distance(new Vector2(p1.X, p1.Y), new Vector2(p2.X, p2.Y));
         }
+
+        /// <summary>
+        /// Calculates the time and position for a player to intercept the ball.
+        /// </summary>
+        /// <param name="playerStatus">The player's current status.</param>
+        /// <param name="ballStatus">The ball's current status.</param>
+        /// <param name="playerMaxSpeed">The maximum speed of the player.</param>
+        /// <returns>A tuple with interception time and position, or null if no interception is possible.</returns>
+        public static (float time, Vector2 position)? GetInterception(PlayerStatus playerStatus, BallStatus ballStatus, float playerMaxSpeed)
+        {
+            var playerPos = new Vector2(playerStatus.X, playerStatus.Y);
+            var ballPos = new Vector2(ballStatus.X, ballStatus.Y);
+            var ballVel = new Vector2(ballStatus.Vx, ballStatus.Vy);
+
+            var deltaPos = playerPos - ballPos;
+
+            float a = ballVel.LengthSquared() - playerMaxSpeed * playerMaxSpeed;
+            float b = 2 * Vector2.Dot(deltaPos, ballVel);
+            float c = deltaPos.LengthSquared();
+
+            // If 'a' is close to zero, it means player and ball speeds are very similar.
+            // This can be treated as a linear equation, but for simplicity, we'll only handle the quadratic case.
+            if (Math.Abs(a) < 1e-6)
+            {
+                return null;
+            }
+
+            float discriminant = b * b - 4 * a * c;
+
+            if (discriminant < 0)
+            {
+                // No real solution, interception is not possible.
+                return null;
+            }
+
+            float t1 = (-b + (float)Math.Sqrt(discriminant)) / (2 * a);
+            float t2 = (-b - (float)Math.Sqrt(discriminant)) / (2 * a);
+
+            // We need the smallest positive time.
+            float interceptionTime = -1;
+            if (t1 > 0 && t2 > 0)
+            {
+                interceptionTime = Math.Min(t1, t2);
+            }
+            else if (t1 > 0)
+            {
+                interceptionTime = t1;
+            }
+            else if (t2 > 0)
+            {
+                interceptionTime = t2;
+            }
+
+            if (interceptionTime > 0)
+            {
+                // Also check if the interception is within a reasonable time frame (e.g., 10 seconds)
+                if (interceptionTime > 10) return null;
+
+                var interceptionPosition = ballPos + ballVel * interceptionTime;
+
+                // We should also check for wall bounces here for a complete solution,
+                // but we'll omit that for now to keep this step focused.
+
+                // Check if interception is within field bounds.
+                if (interceptionPosition.X >= 0 && interceptionPosition.X <= Constants.FieldWidth &&
+                    interceptionPosition.Y >= 0 && interceptionPosition.Y <= Constants.FieldHeight)
+                {
+                    return (interceptionTime, interceptionPosition);
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Checks if the path between two points is clear of opponents.
+        /// </summary>
+        /// <param name="start">The starting point of the path.</param>
+        /// <param name="end">The ending point of the path.</param>
+        /// <param name="opponents">An enumerable of opponent players.</param>
+        /// <param name="clearanceRadius">The minimum distance an opponent must be from the path.</param>
+        /// <returns>True if the path is clear, false otherwise.</returns>
+        public static bool IsPathClear(Vector2 start, Vector2 end, IEnumerable<PlayerStatus> opponents, float clearanceRadius)
+        {
+            var passVector = end - start;
+            var passLength = passVector.Length();
+            var passDirection = Vector2.Normalize(passVector);
+
+            foreach (var opponent in opponents)
+            {
+                var opponentPos = new Vector2(opponent.X, opponent.Y);
+                var vectorToOpponent = opponentPos - start;
+
+                // Project the opponent's position onto the pass line.
+                float projection = Vector2.Dot(vectorToOpponent, passDirection);
+
+                // If the projection is outside the bounds of the pass, the opponent is not in the way.
+                if (projection < 0 || projection > passLength)
+                {
+                    continue;
+                }
+
+                // Calculate the perpendicular distance from the opponent to the pass line.
+                float distanceToPath = (vectorToOpponent - projection * passDirection).Length();
+
+                if (distanceToPath < clearanceRadius)
+                {
+                    return false; // Path is blocked.
+                }
+            }
+
+            return true; // Path is clear.
+        }
     }
 }

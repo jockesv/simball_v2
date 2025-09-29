@@ -28,6 +28,18 @@ namespace Simball.v2.Services
                 MoveVelocity = 200 // Default speed
             };
 
+            // Aggressive clearing logic
+            if (Geometry.Distance(goalkeeperStatus, ballStatus) < 300)
+            {
+                instruction.BallTargetX = Constants.FieldWidth / 2;
+                instruction.BallTargetY = ballStatus.Y;
+                instruction.BallVelocity = 300;
+                // Move to the ball to kick it
+                instruction.MoveToX = ballStatus.X;
+                instruction.MoveToY = ballStatus.Y;
+                return instruction;
+            }
+
             // Predict where the ball will cross the goal line.
             var intersectionPoint = Geometry.PredictGoalLineIntersection(ballStatus);
 
@@ -53,7 +65,16 @@ namespace Simball.v2.Services
             const int defaultKeeperX = 300;
             
             // Calculate the y-position on the line from the ball to the goal center.
-            float y = ballPosition.Y + (Constants.HomeGoalCenter.Y - ballPosition.Y) * (defaultKeeperX - ballPosition.X) / (Constants.HomeGoalCenter.X - ballPosition.X);
+            float y;
+            float dx = Constants.HomeGoalCenter.X - ballPosition.X;
+            if (Math.Abs(dx) < 1e-6)
+            {
+                y = Constants.HomeGoalCenter.Y;
+            }
+            else
+            {
+                y = ballPosition.Y + (Constants.HomeGoalCenter.Y - ballPosition.Y) * (defaultKeeperX - ballPosition.X) / dx;
+            }
 
             instruction.MoveToX = defaultKeeperX;
             instruction.MoveToY = (int)Math.Clamp(y, Constants.GoalPostTopY, Constants.GoalPostBottomY);
@@ -61,7 +82,6 @@ namespace Simball.v2.Services
             return instruction;
         }
 
-        // ...existing code...
         private PlayerInstructions GetPlayerInstructions(GameStatusExtended gameStatus, PlayerStatus playerStatus)
         {
             // Determine player role and delegate
@@ -80,23 +100,34 @@ namespace Simball.v2.Services
         private PlayerInstructions GetDefenderInstructions(GameStatusExtended gameStatus, PlayerStatus defenderStatus, PlayerStatus opponentToMark)
         {
             var instruction = new PlayerInstructions { MoveVelocity = 150 };
-            var opponentPosition = new Vector2(opponentToMark.X, opponentToMark.Y);
+            var ballStatus = gameStatus.BallStatus;
 
-            // Position the defender between the opponent and the goal.
+            // Try to intercept the ball if it's advantageous
+            var interception = Geometry.GetInterception(defenderStatus, ballStatus, 200); // Max speed 200
+            if (interception.HasValue)
+            {
+                instruction.MoveToX = (int)interception.Value.position.X;
+                instruction.MoveToY = (int)interception.Value.position.Y;
+                instruction.MoveVelocity = 200;
+
+                // If close enough to the interception point, prepare to clear the ball
+                if (Geometry.Distance(defenderStatus, ballStatus) < 150)
+                {
+                    instruction.BallTargetX = ballStatus.X > Constants.FieldWidth / 2 ? Constants.FieldWidth : 0;
+                    instruction.BallTargetY = ballStatus.Y > Constants.FieldHeight / 2 ? Constants.FieldHeight : 0;
+                    instruction.BallVelocity = 250; // A strong kick to clear the zone
+                }
+                return instruction;
+            }
+
+            // Fallback to marking an opponent if no interception is viable
+            var opponentPosition = new Vector2(opponentToMark.X, opponentToMark.Y);
             float markingDistance = 500; // How far from the opponent to stay.
             var directionToGoal = Vector2.Normalize(Constants.HomeGoalCenter - opponentPosition);
             var markingPosition = opponentPosition + directionToGoal * markingDistance;
 
             instruction.MoveToX = (int)markingPosition.X;
             instruction.MoveToY = (int)markingPosition.Y;
-
-            // Basic interception logic if ball is near
-            if (Geometry.Distance(defenderStatus, gameStatus.BallStatus) < 800)
-            {
-                instruction.MoveToX = gameStatus.BallStatus.X;
-                instruction.MoveToY = gameStatus.BallStatus.Y;
-                instruction.MoveVelocity = 200;
-            }
 
             return instruction;
         }
@@ -105,21 +136,85 @@ namespace Simball.v2.Services
         {
             var instruction = new PlayerInstructions { MoveVelocity = 180 };
             var ballStatus = gameStatus.BallStatus;
+            var midfielderPos = new Vector2(midfielderStatus.X, midfielderStatus.Y);
 
-            // Midfielder's primary role is to get the ball and create plays.
-            // For now, a simple "follow the ball" logic.
-            instruction.MoveToX = ballStatus.X;
-            instruction.MoveToY = ballStatus.Y;
+            // Attempt to intercept the ball
+            var interception = Geometry.GetInterception(midfielderStatus, ballStatus, 200); // Max speed 200
+            if (interception.HasValue)
+            {
+                instruction.MoveToX = (int)interception.Value.position.X;
+                instruction.MoveToY = (int)interception.Value.position.Y;
+                instruction.MoveVelocity = 200;
+            }
+            else
+            {
+                // If interception is not possible, move to a strategic position based on ball location
+                instruction.MoveToX = ballStatus.X;
+                instruction.MoveToY = ballStatus.Y;
+            }
 
-            // If close to the ball, try to shoot at the opponent's goal.
+            // If close to the ball, decide whether to shoot or pass.
             if (Geometry.Distance(midfielderStatus, ballStatus) < 150)
             {
+                var opponents = new[] { gameStatus.OpponentStatus.P1Status, gameStatus.OpponentStatus.P2Status, gameStatus.OpponentStatus.P3Status, gameStatus.OpponentStatus.P4Status };
+                
+                // Check for a clear shot on goal
+                if (Geometry.IsPathClear(midfielderPos, Constants.AwayGoalCenter, opponents, 300))
+                {
+                    instruction.BallTargetX = (int)Constants.AwayGoalCenter.X;
+                    instruction.BallTargetY = (int)Constants.AwayGoalCenter.Y;
+                    instruction.BallVelocity = 300;
+                    return instruction;
+                }
+
+                // If no clear shot, find the best pass
+                var bestPass = FindBestPass(gameStatus, midfielderStatus);
+                if (bestPass.HasValue)
+                {
+                    instruction.BallTargetX = (int)bestPass.Value.target.X;
+                    instruction.BallTargetY = (int)bestPass.Value.target.Y;
+                    instruction.BallVelocity = 200;
+                    return instruction;
+                }
+
+                // Default to shooting if no other option
                 instruction.BallTargetX = (int)Constants.AwayGoalCenter.X;
                 instruction.BallTargetY = (int)Constants.AwayGoalCenter.Y;
                 instruction.BallVelocity = 300;
             }
 
             return instruction;
+        }
+
+        private (Vector2 target, double score)? FindBestPass(GameStatusExtended gameStatus, PlayerStatus player)
+        {
+            var playerPos = new Vector2(player.X, player.Y);
+            var teammates = new[] { gameStatus.YourStatus.P2Status, gameStatus.YourStatus.P3Status };
+            var opponents = new[] { gameStatus.OpponentStatus.P1Status, gameStatus.OpponentStatus.P2Status, gameStatus.OpponentStatus.P3Status, gameStatus.OpponentStatus.P4Status };
+
+            (Vector2 target, double score)? bestPass = null;
+
+            foreach (var teammate in teammates)
+            {
+                var teammatePos = new Vector2(teammate.X, teammate.Y);
+
+                // 180-degree rule: can't pass backward
+                if (teammatePos.X < playerPos.X)
+                {
+                    continue;
+                }
+
+                if (Geometry.IsPathClear(playerPos, teammatePos, opponents, 300))
+                {
+                    // Score the pass based on how far it advances the ball
+                    double score = teammatePos.X - playerPos.X;
+                    if (!bestPass.HasValue || score > bestPass.Value.score)
+                    {
+                        bestPass = (teammatePos, score);
+                    }
+                }
+            }
+            return bestPass;
         }
     }
 }
