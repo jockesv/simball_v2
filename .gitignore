@@ -1,0 +1,53 @@
+# .gitignore for Visual Studio / .NET projects
+
+## Build folders
+**/bin/
+**/obj/
+
+## Visual Studio files
+.vs/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+
+## VS Code
+.vscode/
+
+## Rider
+.idea/
+
+## Publish output
+**/publish/
+
+## NuGet packages
+*.nupkg
+.packages/
+package/
+
+## Logs
+*.log
+
+## OS files
+.DS_Store
+Thumbs.db
+
+## Environment / secrets
+.env
+appsettings.Development.json
+appsettings.Local.json
+
+## Temporary files
+*.tmp
+*.temp
+
+## Test / coverage
+coverage/
+*.coverage
+
+## Rider, ReSharper
+_ReSharper*/
+*.DotSettings.user
+
+## Generated files
+**/*.generated.cs
