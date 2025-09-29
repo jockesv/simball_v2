@@ -123,8 +123,10 @@ namespace Simball.v2.Services
                 // If close enough to the interception point, prepare to clear the ball
                 if (Geometry.Distance(defenderStatus, ballStatus) < 150)
                 {
-                    instruction.BallTargetX = ballStatus.X > Constants.FieldWidth / 2 ? Constants.FieldWidth : 0;
-                    instruction.BallTargetY = ballStatus.Y > Constants.FieldHeight / 2 ? Constants.FieldHeight : 0;
+                    // Always clear towards the opponent's side.
+                    instruction.BallTargetX = Constants.FieldWidth;
+                    // Aim for the corner that is further away from the ball's current Y position.
+                    instruction.BallTargetY = ballStatus.Y > Constants.FieldHeight / 2 ? 0 : Constants.FieldHeight;
                     instruction.BallVelocity = 250; // A strong kick to clear the zone
                 }
                 return instruction;

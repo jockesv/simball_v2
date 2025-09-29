@@ -7,13 +7,14 @@ namespace Simball.v2.Utils
     public static class Geometry
     {
         /// <summary>
-        /// Predicts where the ball will intersect the home goal line (x=0).
+        /// Predicts where the ball will intersect the home goal line (x=0), accounting for wall bounces.
+        /// Uses high-precision doubles for calculations.
         /// </summary>
         /// <param name="ballStatus">Current status of the ball.</param>
         /// <returns>The intersection point (x, y) on the goal line, or null if it won't intersect.</returns>
         public static Vector2? PredictGoalLineIntersection(BallStatus ballStatus)
         {
-            const int goalLineX = 0;
+            const double goalLineX = 0.0;
 
             // If the ball is not moving towards our goal, it won't intersect.
             if (ballStatus.Vx >= 0)
@@ -21,43 +22,46 @@ namespace Simball.v2.Utils
                 return null;
             }
 
-            // Calculate the time it will take for the ball to reach the goal line.
-            float timeToGoalLine = (float)(goalLineX - ballStatus.X) / ballStatus.Vx;
+            // Use double for higher precision
+            double bX = ballStatus.X;
+            double bY = ballStatus.Y;
+            double bVx = ballStatus.Vx;
+            double bVy = ballStatus.Vy;
 
-            // This should not happen given the Vx check, but as a safeguard.
-            if (timeToGoalLine < 0)
+            // Time to reach the goal line directly
+            double timeToGoal = (goalLineX - bX) / bVx;
+
+            if (timeToGoal < 0)
             {
-                return null;
+                return null; // Should not happen given the Vx check
             }
 
-            // Calculate the projected Y position without considering wall bounces.
-            float projectedY = ballStatus.Y + ballStatus.Vy * timeToGoalLine;
-
-            // Handle wall bounces off the top and bottom walls.
-            float finalY = projectedY;
-            if (projectedY < 0 || projectedY > Constants.FieldHeight)
+            double remainingTime = timeToGoal;
+            
+            while (remainingTime > 0)
             {
-                // Take the absolute value of the path relative to the field height.
-                float yPath = Math.Abs(projectedY);
-                
-                // Determine how many full field heights the ball has traveled.
-                int bounces = (int)Math.Floor(yPath / Constants.FieldHeight);
-                
-                // Get the remainder, which is the position within the field height.
-                float remainder = yPath % Constants.FieldHeight;
+                double timeToTopWall = bVy < 0 ? -bY / bVy : double.MaxValue;
+                double timeToBottomWall = bVy > 0 ? (Constants.FieldHeight - bY) / bVy : double.MaxValue;
 
-                // If the number of bounces is odd, the ball is moving in the opposite direction.
-                if (bounces % 2 == 1)
+                double timeToNextEvent = Math.Min(timeToTopWall, timeToBottomWall);
+
+                if (timeToNextEvent > remainingTime)
                 {
-                    finalY = Constants.FieldHeight - remainder;
+                    // No more bounces before reaching the goal line
+                    bY += bVy * remainingTime;
+                    break;
                 }
                 else
                 {
-                    finalY = remainder;
+                    // Ball hits a wall before reaching the goal line
+                    bX += bVx * timeToNextEvent;
+                    bY += bVy * timeToNextEvent;
+                    bVy = -bVy; // Reverse vertical velocity
+                    remainingTime -= timeToNextEvent;
                 }
             }
 
-            return new Vector2(goalLineX, finalY);
+            return new Vector2((float)goalLineX, (float)bY);
         }
 
         /// <summary>
