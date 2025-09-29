@@ -168,8 +168,8 @@ namespace Simball.v2.Services
             {
                 var opponents = new[] { gameStatus.OpponentStatus.P1Status, gameStatus.OpponentStatus.P2Status, gameStatus.OpponentStatus.P3Status, gameStatus.OpponentStatus.P4Status };
                 
-                // Check for a clear shot on goal
-                if (Geometry.IsPathClear(midfielderPos, Constants.AwayGoalCenter, opponents, 300))
+                // Check for a clear shot on goal, ignoring players behind.
+                if (Geometry.IsPathClear(midfielderPos, Constants.AwayGoalCenter, opponents, 300, ignoreBehind: true))
                 {
                     instruction.BallTargetX = (int)Constants.AwayGoalCenter.X;
                     instruction.BallTargetY = (int)Constants.AwayGoalCenter.Y;

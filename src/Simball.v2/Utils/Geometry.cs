@@ -158,8 +158,9 @@ namespace Simball.v2.Utils
         /// <param name="end">The ending point of the path.</param>
         /// <param name="opponents">An enumerable of opponent players.</param>
         /// <param name="clearanceRadius">The minimum distance an opponent must be from the path.</param>
+        /// <param name="ignoreBehind">If true, opponents behind the start point will be ignored.</param>
         /// <returns>True if the path is clear, false otherwise.</returns>
-        public static bool IsPathClear(Vector2 start, Vector2 end, IEnumerable<PlayerStatus> opponents, float clearanceRadius)
+        public static bool IsPathClear(Vector2 start, Vector2 end, IEnumerable<PlayerStatus> opponents, float clearanceRadius, bool ignoreBehind = false)
         {
             var passVector = end - start;
             var passLength = passVector.Length();
@@ -172,6 +173,12 @@ namespace Simball.v2.Utils
 
                 // Project the opponent's position onto the pass line.
                 float projection = Vector2.Dot(vectorToOpponent, passDirection);
+
+                // If we're ignoring opponents behind, and this one is behind, skip them.
+                if (ignoreBehind && projection < 0)
+                {
+                    continue;
+                }
 
                 // If the projection is outside the bounds of the pass, the opponent is not in the way.
                 if (projection < 0 || projection > passLength)
