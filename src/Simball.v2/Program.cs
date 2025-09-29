@@ -23,8 +23,8 @@ app.MapGet("/Player/setup", () =>
     return new TeamSetup
     {
         Name = "AI Dominator",
-        PrimaryColor = new TeamColors { Jearsey = "#FF0000", Pants = "#FFFFFF", Socks = "#000000" },
-        SecondaryColor = new TeamColors { Jearsey = "#FFFFFF", Pants = "#000000", Socks = "#FF0000" }
+        PrimaryColor = new TeamColors { Jearsey = "#ff00c3ff", Pants = "#FFFFFF", Socks = "#000000" },
+        SecondaryColor = new TeamColors { Jearsey = "#FFFFFF", Pants = "#f700ffff", Socks = "#000000ff" }
     };
 });
 
