@@ -103,7 +103,7 @@ namespace Simball.v2.Services
             };
 
             // Aggressive clearing logic
-            if (Geometry.Distance(goalkeeperStatus, ballStatus) < 600)
+            if (Geometry.Distance(goalkeeperStatus, ballStatus) < 800)
             {
                 instruction.BallTargetX = Constants.FieldWidth / 2;
                 instruction.BallTargetY = ballStatus.Y;
@@ -114,29 +114,49 @@ namespace Simball.v2.Services
                 return instruction;
             }
 
-            // Predict where the ball will cross the goal line.
-            var intersectionPoint = Geometry.PredictGoalLineIntersection(ballStatus);
-
-            if (intersectionPoint.HasValue)
+            // Use detailed prediction including time to impact
+            var detailed = Geometry.PredictGoalLineIntersectionDetailed(ballStatus);
+            if (detailed.HasValue)
             {
-                var intersectionY = intersectionPoint.Value.Y;
+                var (onTarget, point, timeToImpact) = detailed.Value;
+                var intersectionY = point.Y;
 
-                // Check if the ball is heading towards the goal.
-                if (intersectionY >= Constants.GoalPostTopY && intersectionY <= Constants.GoalPostBottomY)
+                // If shot is on target, prioritize covering that y with anticipation.
+                if (onTarget)
                 {
-                    // Threat detected: try to intercept the shot.
-                    var interception = Geometry.GetInterception(goalkeeperStatus, ballStatus, 200); // Max speed 200
-                    if (interception.HasValue && interception.Value.position.X < 500) // Only intercept close to goal
+                    // Compute how far keeper can move vertically in available time (assuming 200 speed ~ units/sec)
+                    // If speed unit mismatch exists, this can be tuned.
+                    float keeperSpeed = 200f;
+                    var currentKeeperPos = new Vector2(goalkeeperStatus.X, goalkeeperStatus.Y);
+                    float maxMoveDist = keeperSpeed * (float)timeToImpact;
+                    float desiredY = Math.Clamp(intersectionY, Constants.GoalPostTopY, Constants.GoalPostBottomY);
+
+                    // Smoothly move toward desired line position
+                    if (Math.Abs(desiredY - currentKeeperPos.Y) > maxMoveDist)
                     {
-                        instruction.MoveToX = (int)interception.Value.position.X;
-                        instruction.MoveToY = (int)interception.Value.position.Y;
-                        instruction.MoveVelocity = 200;
-                        return instruction;
+                        desiredY = currentKeeperPos.Y + MathF.Sign(desiredY - currentKeeperPos.Y) * maxMoveDist;
                     }
-                    
-                    // If interception is not possible, fall back to blocking on the line.
-                    instruction.MoveToX = 50; // Position slightly in front of the goal line.
-                    instruction.MoveToY = (int)intersectionY;
+
+                    // If ball is very close in X, stay closer to line; else hold a forward position for angle reduction.
+                    int forwardX = ballStatus.X < 2000 ? 120 : 260; // dynamic depth
+                    instruction.MoveToX = forwardX;
+                    instruction.MoveToY = (int)desiredY;
+                    instruction.MoveVelocity = 200;
+
+                    // Late emergency: if time < 0.4s and we're off by a lot, snap to line center of target
+                    if (timeToImpact < 0.4)
+                    {
+                        instruction.MoveToX = 80;
+                        instruction.MoveToY = (int)desiredY;
+                    }
+                    return instruction;
+                }
+                else
+                {
+                    // Not on target but approaching: position mid-goal, bias toward projected y to be ready for deflection.
+                    float clamped = Math.Clamp(intersectionY, Constants.GoalPostTopY, Constants.GoalPostBottomY);
+                    instruction.MoveToX = 260;
+                    instruction.MoveToY = (int)clamped;
                     return instruction;
                 }
             }

@@ -7,85 +7,75 @@ namespace Simball.v2.Utils
     public static class Geometry
     {
         /// <summary>
-        /// Predicts where the ball will intersect the home goal line (x=0), accounting for wall bounces.
-        /// Uses high-precision doubles for calculations.
+        /// Predicts where and when the ball will intersect the home goal line (x=0), with wall bounces (top/bottom) only.
+        /// Returns (onTarget, point, time). onTarget indicates inside goal posts.
         /// </summary>
-        /// <param name="ballStatus">Current status of the ball.</param>
-        /// <returns>The intersection point (x, y) on the goal line, or null if it won't intersect.</returns>
-        public static Vector2? PredictGoalLineIntersection(BallStatus ball)
+        public static (bool onTarget, Vector2 point, double time)? PredictGoalLineIntersectionDetailed(BallStatus ball)
         {
-            const double goalLineX = 0;
-            const double fieldWidth = Constants.FieldWidth;
-            const double fieldHeight = Constants.FieldHeight;
-
+            double goalLineX = 0;
+            double fieldHeight = Constants.FieldHeight;
             double x = ball.X;
             double y = ball.Y;
             double vx = ball.Vx;
             double vy = ball.Vy;
 
-            if (vx >= 0)
-            {
-                // Ball is not moving towards the home goal.
-                return null;
-            }
+            if (vx >= 0) return null; // Not moving toward home goal.
 
-            // Simulate for a maximum number of bounces to prevent infinite loops
-            for (int i = 0; i < 15; i++) 
+            // Limit bounces to avoid infinite loop.
+            for (int bounce = 0; bounce < 20; bounce++)
             {
-                // Time to hit vertical walls (goal line or opponent's wall)
-                double t_goal = (goalLineX - x) / vx;
-                double t_opponent_wall = (fieldWidth - x) / vx;
+                // Time to potential goal line crossing (linear)
+                double tGoal = (goalLineX - x) / vx; // vx < 0 => positive time
+                double yAtGoal = y + vy * tGoal;
 
-                // Time to hit horizontal walls
-                double t_wall_y = double.PositiveInfinity;
+                // If yAtGoal outside field, that crossing is not physically reachable before a wall bounce.
+                if (tGoal <= 0) tGoal = double.PositiveInfinity;
+                if (yAtGoal < 0 || yAtGoal > fieldHeight) tGoal = double.PositiveInfinity;
+
+                // Time to horizontal wall
+                double tWall = double.PositiveInfinity;
                 if (vy > 0)
                 {
-                    t_wall_y = (fieldHeight - y) / vy;
+                    tWall = (fieldHeight - y) / vy; // bottom wall
                 }
                 else if (vy < 0)
                 {
-                    t_wall_y = (0 - y) / vy;
+                    tWall = (0 - y) / vy; // top wall (vy<0 => positive)
                 }
+                if (tWall <= 0) tWall = double.PositiveInfinity;
 
-                // Find the minimum positive time to the next event
-                double t_min = double.PositiveInfinity;
-                if (t_goal > 1e-6) t_min = Math.Min(t_min, t_goal);
-                if (t_opponent_wall > 1e-6) t_min = Math.Min(t_min, t_opponent_wall);
-                if (t_wall_y > 1e-6) t_min = Math.Min(t_min, t_wall_y);
-
-                if (double.IsPositiveInfinity(t_min))
+                if (tGoal < tWall)
                 {
-                    return null; // No collision possible
+                    // Goal line happens first
+                    bool onTarget = yAtGoal >= Constants.GoalPostTopY && yAtGoal <= Constants.GoalPostBottomY;
+                    return (onTarget, new Vector2(0, (float)yAtGoal), tGoal);
                 }
 
-                // If the next event is hitting the goal line
-                if (Math.Abs(t_min - t_goal) < 1e-6)
+                if (double.IsPositiveInfinity(tWall))
                 {
-                    double y_at_goal = y + vy * t_goal;
-                    if (y_at_goal >= 0 && y_at_goal <= fieldHeight)
-                    {
-                        return new Vector2((float)goalLineX, (float)y_at_goal);
-                    }
+                    return null; // Cannot reach any meaningful event
                 }
 
-                // If we are here, a bounce will occur.
-                // Advance time to the bounce point.
-                x += vx * t_min;
-                y += vy * t_min;
-
-                // Reflect velocity based on which wall was hit
-                if (Math.Abs(t_min - t_wall_y) < 1e-6)
-                {
-                    // Hit top or bottom wall
-                    vy = -vy;
-                }
-                else // Hit a side wall
-                {
-                    vx = -vx;
-                }
+                // Advance to wall and bounce vertically
+                x += vx * tWall;
+                y += vy * tWall;
+                vy = -vy;
             }
 
-            return null; // Could not predict within the bounce limit
+            return null;
+        }
+
+        /// <summary>
+        /// Backwards-compatible simple version returning only the intersection point (or null) if on field.
+        /// </summary>
+        public static Vector2? PredictGoalLineIntersection(BallStatus ball)
+        {
+            var detailed = PredictGoalLineIntersectionDetailed(ball);
+            if (detailed.HasValue)
+            {
+                return detailed.Value.point;
+            }
+            return null;
         }
 
         /// <summary>
@@ -224,6 +214,21 @@ namespace Simball.v2.Utils
             }
 
             return true; // Path is clear.
+        }
+
+        /// <summary>
+        /// Fast analytical prediction (no bounces) of when/where the current velocity vector will cross x=0.
+        /// Returns (hit, y, time). hit=false if either vx>=0 or y not within field height.
+        /// </summary>
+        public static (bool hit, float yAtGoal, float time)? PredictDirectGoalImpact(BallStatus ball)
+        {
+            if (ball.Vx >= 0) return null; // Not moving toward home goal.
+            if (ball.Vx == 0) return null; // Avoid div by zero.
+            double time = (0 - (double)ball.X) / (double)ball.Vx; // Vx < 0 => time > 0
+            if (time <= 0 || time > 30) return null; // Ignore extremely far future
+            double yAtGoal = ball.Y + ball.Vy * time;
+            if (yAtGoal < 0 || yAtGoal > Constants.FieldHeight) return (false, (float)yAtGoal, (float)time);
+            return (true, (float)yAtGoal, (float)time);
         }
     }
 }
